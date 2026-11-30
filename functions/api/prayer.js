@@ -40,10 +40,10 @@ export async function onRequestPost({ request, env }) {
   if (!name || !body) return json({ ok: false, error: 'empty' }, 400);
 
   try {
-    const r = await fetch(env.PRAYER_URL, {
+    const r = await fetch(env.PRAYER_URL.trim(), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: env.PRAYER_TOKEN, name: name, body: body }),
+      body: JSON.stringify({ token: env.PRAYER_TOKEN.trim(), name: name, body: body }),
       redirect: 'follow',
     });
     const text = await r.text();
@@ -54,6 +54,35 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     return json({ ok: false, error: 'upstream' }, 502);
   }
+}
+
+// 점검용: 브라우저 주소창에 /api/prayer?check=1 을 열면 어디가 막혔는지 알려줘요 (기도 내용은 저장하지 않음)
+export async function onRequestGet({ request, env }) {
+  if (!new URL(request.url).searchParams.has('check')) return json({ ok: false, error: 'method_not_allowed' }, 405);
+  const r = { 함수: '설치됨', PRAYER_URL: env.PRAYER_URL ? '있음' : '없음', PRAYER_TOKEN: env.PRAYER_TOKEN ? '있음' : '없음' };
+  if (env.PRAYER_URL) {
+    r.주소_모양 = /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(env.PRAYER_URL.trim()) ? '맞음' : '이상함 (…/exec 로 끝나야 해요)';
+  }
+  if (env.PRAYER_URL && env.PRAYER_TOKEN) {
+    try {
+      const res = await fetch(env.PRAYER_URL.trim(), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: env.PRAYER_TOKEN.trim(), name: '', body: '' }), // 빈 요청: 시트에 아무것도 안 남아요
+        redirect: 'follow',
+      });
+      const text = await res.text();
+      let d = null;
+      try { d = JSON.parse(text); } catch (e) {}
+      if (d && d.error === 'empty') r.구글_연결 = '정상 (토큰도 맞음)';
+      else if (d && d.error === 'unauthorized') r.구글_연결 = '토큰이 달라요 (Cloudflare PRAYER_TOKEN 과 Apps Script TOKEN 비교)';
+      else if (d) r.구글_연결 = '응답은 왔지만 예상과 달라요: ' + JSON.stringify(d).slice(0, 120);
+      else r.구글_연결 = '구글이 JSON 대신 다른 화면을 줬어요 (HTTP ' + res.status + '). 배포의 액세스 권한이 「모든 사용자」인지 확인';
+    } catch (e) {
+      r.구글_연결 = '구글 주소에 접속 실패: ' + String(e).slice(0, 120);
+    }
+  }
+  return json(r);
 }
 
 export function onRequest() {
